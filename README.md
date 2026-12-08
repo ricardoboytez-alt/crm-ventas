@@ -2,6 +2,14 @@
 
 CRM de campo (PWA single-file): visitas, prospección por zona, SPIN/BANT/MEDDIC, rutas, mapa y checklist semanal.
 
+## URL de producción (GitHub Pages)
+
+**https://ricardoboytez-alt.github.io/crm-ventas/**
+
+Tras el primer deploy exitoso, abre ese enlace (HTTPS) e instala la PWA en el celular.
+
+![Pages](https://github.com/ricardoboytez-alt/crm-ventas/actions/workflows/static.yml/badge.svg)
+
 ## Contenido del paquete
 
 | Archivo | Descripción |
@@ -16,16 +24,16 @@ CRM de campo (PWA single-file): visitas, prospección por zona, SPIN/BANT/MEDDIC
 
 ## Cómo ejecutar
 
+### Producción (recomendado)
+1. Espera a que el workflow **Deploy static content to Pages** quede en verde.
+2. Abre https://ricardoboytez-alt.github.io/crm-ventas/
+3. Instala como app (ver onboarding).
+
 ### Desarrollo local
 ```bash
 npx --yes serve -l 3000 .
-# Abrir http://localhost:3000/  (index.html)
+# Abrir http://localhost:3000/
 ```
-
-### Producción
-1. Sube `crm-field-v7.37-fixed.html` (y el logo si lo sirves aparte) a un host **HTTPS**.
-2. Comparte el enlace al equipo.
-3. Instalar como PWA (ver checklist de onboarding).
 
 ## Login demo
 - Email: `admin@crm.local`
