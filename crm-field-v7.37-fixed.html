@@ -4577,13 +4577,22 @@ GPSEngine.start();
 enterApp();
 });
 
+function purgeCrmKey(storageKey) {
+  safeRemove(storageKey);
+  const logical = storageKey.indexOf('crm_') === 0 ? storageKey.slice(4) : storageKey;
+  if (_storageMode === 'idb' && _idb) {
+    _idbReq('settings', 'readwrite', (store) => store.delete(logical)).catch(() => {});
+    _idbDelete('crm_' + logical).catch(() => {});
+  }
+}
+
 // Botón reset
 $('#btnResetData').addEventListener('click',()=>{
-if(!confirm('¿Resetear todos los datos? Se perderán las visitas, llamadas y clientes de campo. Los datos base (usuarios, leads, oportunidades) se restaurarán.'))return;
-const keysToKeep=['crm_users','crm_leads','crm_oportunidades','crm_tema'];
+if(!confirm('¿Resetear todos los datos? Se perderán las visitas, llamadas y clientes de campo. El usuario demo se restaurará (admin@crm.local / admin123).'))return;
+const keysToKeep=['crm_leads','crm_oportunidades','crm_tema'];
 const allKeys = safeKeys().filter(k => k.startsWith('crm_') && !keysToKeep.includes(k));
-allKeys.forEach(k => safeRemove(k));
-safeRemove('crm_seeded_v7_37');
+allKeys.forEach(k => purgeCrmKey(k));
+['crm_users','crm_session','crm_seeded_v7_2','crm_seeded_v7_35','crm_seeded_v7_36','crm_seeded_v7_37'].forEach(purgeCrmKey);
 notify('Datos reseteados','Recargando...','warning');
 setTimeout(()=>location.reload(),800);
 });
@@ -4691,10 +4700,15 @@ window.addEventListener('offline',()=>{notify('Sin conexión','Modo offline acti
 
 // ============ SEED ============
 function seed(){
-// Siempre forzar seed correcto para esta versión
-const users=DB.read('users');
-if(!users.length||!users.find(u=>u.email==='admin@crm.local')){
-DB.write('users',[{id:'user-1',email:'admin@crm.local',password:'admin123',name:'Carlos Vendedor',role:'vendedor'}]);
+const rawUsers = DB.read('users');
+const users = Array.isArray(rawUsers) ? rawUsers : [];
+let admin = users.find(u => (u.email || '').toLowerCase() === 'admin@crm.local');
+if (!admin) {
+  users.push({id:'user-1',email:'admin@crm.local',password:'admin123',name:'Carlos Vendedor',role:'vendedor'});
+  DB.write('users', users);
+} else if (admin.password !== 'admin123') {
+  admin.password = 'admin123';
+  DB.write('users', users);
 }
 
 if(!DB.read('leads').length){
