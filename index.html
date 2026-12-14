@@ -1574,7 +1574,7 @@ el.innerHTML=
 '<div class="checkin-section">'+
 '<div class="checkin-section-title"><i class="fas fa-camera"></i> Fotos de exhibición</div>'+
 '<div class="photo-grid" id="photoGrid">'+
-(v.photos||[]).map((p,i)=>'<div class="photo-item"><img src="'+p.data+'" /><button class="photo-remove" data-rm-photo="'+i+'"><i class="fas fa-times"></i></button></div>').join('')+
+(v.photos||[]).map((p,i)=>'<div class="photo-item"><img alt="" data-photo="'+i+'" /><button class="photo-remove" data-rm-photo="'+i+'"><i class="fas fa-times"></i></button></div>').join('')+
 '<div class="photo-item" id="btnAddPhoto" style="cursor:pointer;flex-direction:column;gap:4px;font-size:11px;color:var(--text-muted);"><i class="fas fa-camera" style="font-size:22px;"></i><span>Foto</span></div>'+
 '<input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none;" />'+
 '</div>'+
@@ -1714,14 +1714,30 @@ if(v){v.photos.splice(parseInt(b.dataset.rmPhoto),1);DB.write('field-visits',vis
 });
 // Lightbox on photo click
 el.querySelectorAll('.photo-item img').forEach(img=>{
+  const i = parseInt(img.dataset.photo, 10);
+  const raw = (v.photos && v.photos[i] && typeof v.photos[i].data === 'string') ? v.photos[i].data : '';
+  if (raw.indexOf('data:image/') === 0) img.src = raw;
   img.style.cursor='zoom-in';
   img.onclick=()=>{
+    if (!img.src) return;
     const overlay=document.createElement('div');
     overlay.className='modal-overlay active';
     overlay.style.zIndex='1200';
-    overlay.innerHTML='<div style="max-width:90vw;max-height:90vh;position:relative;"><img src="'+img.src+'" style="max-width:100%;max-height:85vh;border-radius:12px;display:block;"/><button class="modal-close" style="position:absolute;top:-12px;right:-12px;background:var(--bg-card);border-radius:50%;width:36px;height:36px;border:1px solid var(--border);">&times;</button></div>';
+    const box=document.createElement('div');
+    box.style.cssText='max-width:90vw;max-height:90vh;position:relative;';
+    const big=document.createElement('img');
+    big.src=img.src;
+    big.alt='';
+    big.style.cssText='max-width:100%;max-height:85vh;border-radius:12px;display:block;';
+    const close=document.createElement('button');
+    close.className='modal-close';
+    close.textContent='×';
+    close.style.cssText='position:absolute;top:-12px;right:-12px;background:var(--bg-card);border-radius:50%;width:36px;height:36px;border:1px solid var(--border);';
+    box.appendChild(big);
+    box.appendChild(close);
+    overlay.appendChild(box);
     document.body.appendChild(overlay);
-    overlay.onclick=e=>{if(e.target===overlay||e.target.classList.contains('modal-close'))overlay.remove()};
+    overlay.onclick=e=>{if(e.target===overlay||e.target===close)overlay.remove()};
   };
 });
 $('#visitNotes').oninput=e=>{
