@@ -718,20 +718,29 @@ async function _migrateFromKv() {
   }
 }
 
+const _persistChain = Object.create(null);
+function _enqueuePersist(logicalKey, fn) {
+  const prev = _persistChain[logicalKey] || Promise.resolve();
+  const run = prev.then(fn, fn);
+  _persistChain[logicalKey] = run.catch(() => {});
+  return run;
+}
+
 async function _persistCollection(logicalKey, arr) {
   const storeName = COLLECTION_MAP[logicalKey];
   if (!storeName || !_idb) return;
-  try {
-    await _idbClear(storeName);
-    const list = Array.isArray(arr) ? arr : [];
-    for (const row of list) {
-      if (row && row.id) await _idbPut(storeName, row);
+  const list = Array.isArray(arr) ? JSON.parse(JSON.stringify(arr)) : [];
+  return _enqueuePersist(logicalKey, async () => {
+    try {
+      await _idbClear(storeName);
+      for (const row of list) {
+        if (row && row.id) await _idbPut(storeName, row);
+      }
+      await _idbSet('crm_' + logicalKey, list);
+    } catch (e) {
+      console.warn('[CRM] persist collection', logicalKey, e);
     }
-    // snapshot en kv por compatibilidad / backup
-    await _idbSet('crm_' + logicalKey, list);
-  } catch (e) {
-    console.warn('[CRM] persist collection', logicalKey, e);
-  }
+  });
 }
 
 async function _persistLogical(logicalKey, data) {
@@ -1133,6 +1142,17 @@ if(t)t.textContent=formatDuration(this.visitSeconds);
 notify('✅ Check-in iniciado',client.name,'field');
 return visit;
 },
+setNotes(text){
+if(!this.currentVisit)return;
+const visits=DB.read('field-visits');
+const v=visits.find(x=>x.id===this.currentVisit.id);
+if(!v)return;
+const next=text==null?'':String(text);
+if(v.notes===next){this.currentVisit=v;return;}
+v.notes=next;
+this.currentVisit=v;
+DB.write('field-visits',visits);
+},
 addPhoto(dataUrl){
 if(!this.currentVisit)return;
 const visits=DB.read('field-visits');
@@ -1528,7 +1548,7 @@ el.innerHTML=
 '</div>'+
 '<div class="checkin-section">'+
 '<div class="checkin-section-title"><i class="fas fa-sticky-note"></i> Notas de la visita</div>'+
-'<textarea id="visitNotes" placeholder="Observaciones, acuerdos, próximos pasos..." style="width:100%;min-height:80px;padding:10px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;color:var(--text-primary);font-size:12px;font-family:inherit;outline:none;resize:vertical;">'+esc(v.notes||'')+'</textarea>'+
+'<textarea id="visitNotes" placeholder="Se guarda mientras escribes. Observaciones, acuerdos, próximos pasos..." style="width:100%;min-height:80px;padding:10px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;color:var(--text-primary);font-size:12px;font-family:inherit;outline:none;resize:vertical;">'+esc(v.notes||'')+'</textarea>'+
 '</div>'+
 '<div class="checkin-section">'+
 '<div class="checkin-section-title"><i class="fas fa-signature"></i> Firma del cliente</div>'+
@@ -1672,9 +1692,9 @@ el.querySelectorAll('.photo-item img').forEach(img=>{
   };
 });
 $('#visitNotes').oninput=e=>{
-const visits=DB.read('field-visits');
-const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);
-if(v){v.notes=e.target.value;DB.write('field-visits',visits);FieldEngine.currentVisit=v}
+clearTimeout(FieldEngine._notesTimer);
+const value=e.target.value;
+FieldEngine._notesTimer=setTimeout(()=>FieldEngine.setNotes(value),400);
 };
 el.querySelectorAll('[data-result]').forEach(b=>b.onclick=()=>{
 el.querySelectorAll('[data-result]').forEach(x=>{x.style.background='';delete x.dataset.selected});
@@ -1685,7 +1705,9 @@ $('#btnEndVisit').onclick=()=>{
 const selected=el.querySelector('[data-result][data-selected="true"]');
 if(!selected)return notify('Selecciona un resultado','','warning');
 const result=selected.dataset.result;
+clearTimeout(FieldEngine._notesTimer);
 const notes=$('#visitNotes').value;
+FieldEngine.setNotes(notes);
 if(signaturePad&&!signaturePad.isEmpty()){
 FieldEngine.setSignature(signaturePad.toDataURL());
 }
@@ -4791,6 +4813,14 @@ DB.write('tema',DB.read('tema','dark'));
 }
 
 // ============ INIT ============
+window.addEventListener('pagehide', () => {
+  const ta = document.getElementById('visitNotes');
+  if (ta && FieldEngine.currentVisit && typeof FieldEngine.setNotes === 'function') {
+    clearTimeout(FieldEngine._notesTimer);
+    FieldEngine.setNotes(ta.value);
+  }
+});
+
 (async function init(){
 let mode = 'memory';
 try {
