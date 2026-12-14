@@ -362,10 +362,10 @@ body.is-offline .app-header{box-shadow:inset 0 -2px 0 var(--accent-yellow)}
 </div>
 <form id="loginForm">
 <div class="form-group"><label>Email</label><input type="email" id="loginEmail" value="admin@crm.local" required autocomplete="email" /></div>
-<div class="form-group"><label>Contraseña</label><input type="password" id="loginPassword" value="admin123" required autocomplete="current-password" /></div>
+<div class="form-group"><label>Contraseña</label><input type="password" id="loginPassword" required autocomplete="current-password" placeholder="admin123 la primera vez" /></div>
 <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-sign-in-alt"></i> Iniciar sesión</button>
 <div class="login-hint">
-<strong>admin@crm.local</strong> / <strong>admin123</strong>
+Primera vez: <strong>admin@crm.local</strong> / <strong>admin123</strong>. Si ya cambiaste la contraseña, usa esa.
 </div>
 <button type="button" class="btn btn-reset" id="btnResetData"><i class="fas fa-trash-restore"></i> Reset datos (si no puedes entrar)</button>
 <div style="display:flex;gap:8px;margin-top:12px;">
@@ -739,6 +739,7 @@ async function _persistCollection(logicalKey, arr) {
       await _idbSet('crm_' + logicalKey, list);
     } catch (e) {
       console.warn('[CRM] persist collection', logicalKey, e);
+      throw e;
     }
   });
 }
@@ -753,7 +754,11 @@ async function _persistLogical(logicalKey, data) {
     await _idbPutSetting(logicalKey, data);
     await _idbSet('crm_' + logicalKey, data);
   } catch (e) {
-    try { await _idbSet('crm_' + logicalKey, data); } catch (e2) {}
+    try {
+      await _idbSet('crm_' + logicalKey, data);
+    } catch (e2) {
+      throw e2 || e;
+    }
   }
 }
 
@@ -864,13 +869,26 @@ const DB = {
 
   write(k, d) {
     const key = 'crm_' + k;
-    const clone = JSON.parse(JSON.stringify(d));
-    _memStore[key] = clone;
-    if (_storageMode === 'idb' && _idb) {
-      _persistLogical(k, clone).catch(() => {});
-    } else if (_storageMode === 'ls' && _lsRef) {
-      try { _lsRef.setItem(key, JSON.stringify(clone)); } catch (e) {}
+    let clone;
+    try {
+      clone = JSON.parse(JSON.stringify(d));
+    } catch (e) {
+      this.lastPersist = Promise.reject(e);
+      _reportPersistError(k, e);
+      return d;
     }
+    _memStore[key] = clone;
+    let pending = Promise.resolve(clone);
+    if (_storageMode === 'idb' && _idb) {
+      pending = _persistLogical(k, clone).then(() => clone);
+    } else if (_storageMode === 'ls' && _lsRef) {
+      try { _lsRef.setItem(key, JSON.stringify(clone)); }
+      catch (e) { pending = Promise.reject(e); }
+    }
+    this.lastPersist = pending.catch((e) => {
+      _reportPersistError(k, e);
+      throw e;
+    });
     return clone;
   },
 
@@ -1016,6 +1034,21 @@ const formatDate=iso=>iso?new Date(iso).toLocaleDateString('es-MX',{day:'2-digit
 const formatDateTime=iso=>iso?new Date(iso).toLocaleString('es-MX',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
 const timeAgo=iso=>{const s=Math.floor((Date.now()-new Date(iso).getTime())/1000);if(s<60)return'hace un momento';if(s<3600)return'hace '+Math.floor(s/60)+' min';if(s<86400)return'hace '+Math.floor(s/3600)+' h';return'hace '+Math.floor(s/86400)+' d'};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function _reportPersistError(logicalKey, err) {
+  console.warn('[CRM] no persistió', logicalKey, err && err.message ? err.message : err);
+  const now = Date.now();
+  if (now - (_reportPersistError.at || 0) < 2500) return;
+  _reportPersistError.at = now;
+  if (typeof notify === 'function') {
+    notify('No se guardó en el dispositivo', 'Sigue en memoria y se pierde al recargar. Exporta un backup.', 'error');
+  }
+}
+function confirmSave(title, message, type) {
+  const pending = (typeof DB !== 'undefined' && DB.lastPersist) || Promise.resolve();
+  Promise.resolve(pending).then(() => {
+    notify(title, message, type || 'success');
+  }).catch(() => {});
+}
 function notify(t,m,type){
 type=type||'success';
 const c=$('#toastContainer'),toast=document.createElement('div');
@@ -1139,7 +1172,7 @@ this.visitSeconds++;
 const t=$('#visitTimer');
 if(t)t.textContent=formatDuration(this.visitSeconds);
 },1000);
-notify('✅ Check-in iniciado',client.name,'field');
+confirmSave('✅ Check-in iniciado',client.name,'field');
 return visit;
 },
 setNotes(text){
@@ -1188,7 +1221,7 @@ DB.write('field-visits',visits);
 const clients=DB.read('field-clients');
 const c=clients.find(x=>x.id===v.clientId);
 if(c){c.lastVisit=v.endTime;c.visitCount=(c.visitCount||0)+1;DB.write('field-clients',clients)}
-notify('✅ Visita completada',v.clientName+' · '+formatDuration(v.duration),'field');
+confirmSave('✅ Visita completada',v.clientName+' · '+formatDuration(v.duration),'field');
 return v;
 }
 return null;
@@ -1664,7 +1697,7 @@ const ctx=c.getContext('2d');
 ctx.drawImage(img,0,0,w,h);
 const dataUrl=c.toDataURL('image/jpeg',0.75);
 FieldEngine.addPhoto(dataUrl);
-notify('📸 Foto agregada','','field');
+confirmSave('📸 Foto agregada','','field');
 render();
 };
 img.src=ev.target.result;
@@ -3398,7 +3431,7 @@ function renderAsistente(el){
     $('#btnSpinToNotes')?.addEventListener('click',()=>{
       persistSpin();
       const text=CoachEngine.exportSpinNotes();
-      if(FieldEngine.currentVisit){const visits=DB.read('field-visits');const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);if(v){v.notes=(v.notes?v.notes+'\n\n':'')+text;v.spin=Object.assign({},CoachEngine.spinSession.answers);const sc=CoachEngine.computeSpinScore();v.spinScore=sc.score;v.spinLabel=sc.label;FieldEngine.currentVisit=v;DB.write('field-visits',visits);notify('SPIN guardado','','field');return;}}
+      if(FieldEngine.currentVisit){const visits=DB.read('field-visits');const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);if(v){v.notes=(v.notes?v.notes+'\n\n':'')+text;v.spin=Object.assign({},CoachEngine.spinSession.answers);const sc=CoachEngine.computeSpinScore();v.spinScore=sc.score;v.spinLabel=sc.label;FieldEngine.currentVisit=v;DB.write('field-visits',visits);confirmSave('SPIN guardado','','field');return;}}
       if(navigator.clipboard)navigator.clipboard.writeText(text);
       notify('SPIN copiado','','info');
     });
@@ -3406,12 +3439,12 @@ function renderAsistente(el){
     el.querySelectorAll('[data-bant-q]').forEach(ta=>ta.addEventListener('blur',()=>CoachEngine.setBantAnswer(ta.dataset.bantQ,ta.value)));
     $('#btnBantNext')?.addEventListener('click',()=>{persistBant();const o=['B','A','N','T'];const i=o.indexOf(CoachEngine.bantSession.stage);if(i<3){CoachEngine.bantSession.stage=o[i+1];render();}});
     $('#btnBantPrev')?.addEventListener('click',()=>{persistBant();const o=['B','A','N','T'];const i=o.indexOf(CoachEngine.bantSession.stage);if(i>0){CoachEngine.bantSession.stage=o[i-1];render();}});
-    $('#btnBantToNotes')?.addEventListener('click',()=>{persistBant();const text=CoachEngine.exportBantNotes();if(FieldEngine.currentVisit){const visits=DB.read('field-visits');const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);if(v){v.notes=(v.notes?v.notes+'\n\n':'')+text;const sc=CoachEngine.computeBantScore();v.bant=Object.assign({},CoachEngine.bantSession.answers);v.bantScore=sc.score;DB.write('field-visits',visits);notify('BANT guardado',sc.score+'','field');return;}}notify('BANT','Sin visita','info');});
+    $('#btnBantToNotes')?.addEventListener('click',()=>{persistBant();const text=CoachEngine.exportBantNotes();if(FieldEngine.currentVisit){const visits=DB.read('field-visits');const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);if(v){v.notes=(v.notes?v.notes+'\n\n':'')+text;const sc=CoachEngine.computeBantScore();v.bant=Object.assign({},CoachEngine.bantSession.answers);v.bantScore=sc.score;DB.write('field-visits',visits);confirmSave('BANT guardado',sc.score+'','field');return;}}notify('BANT','Sin visita','info');});
     el.querySelectorAll('[data-meddic-stage]').forEach(b=>b.onclick=()=>{persistMeddic();CoachEngine.meddicSession.stage=b.dataset.meddicStage;render();});
     el.querySelectorAll('[data-meddic-q]').forEach(ta=>ta.addEventListener('blur',()=>CoachEngine.setMeddicAnswer(ta.dataset.meddicQ,ta.value)));
     $('#btnMeddicNext')?.addEventListener('click',()=>{persistMeddic();const o=CoachEngine.meddicOrder;const i=o.indexOf(CoachEngine.meddicSession.stage);if(i<o.length-1){CoachEngine.meddicSession.stage=o[i+1];render();}});
     $('#btnMeddicPrev')?.addEventListener('click',()=>{persistMeddic();const o=CoachEngine.meddicOrder;const i=o.indexOf(CoachEngine.meddicSession.stage);if(i>0){CoachEngine.meddicSession.stage=o[i-1];render();}});
-    $('#btnMeddicToNotes')?.addEventListener('click',()=>{persistMeddic();const text=CoachEngine.exportMeddicNotes();if(FieldEngine.currentVisit){const visits=DB.read('field-visits');const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);if(v){v.notes=(v.notes?v.notes+'\n\n':'')+text;const sc=CoachEngine.computeMeddicScore();v.meddic=Object.assign({},CoachEngine.meddicSession.answers);v.meddicScore=sc.score;DB.write('field-visits',visits);notify('MEDDIC guardado',sc.score+'','field');return;}}});
+    $('#btnMeddicToNotes')?.addEventListener('click',()=>{persistMeddic();const text=CoachEngine.exportMeddicNotes();if(FieldEngine.currentVisit){const visits=DB.read('field-visits');const v=visits.find(x=>x.id===FieldEngine.currentVisit.id);if(v){v.notes=(v.notes?v.notes+'\n\n':'')+text;const sc=CoachEngine.computeMeddicScore();v.meddic=Object.assign({},CoachEngine.meddicSession.answers);v.meddicScore=sc.score;DB.write('field-visits',visits);confirmSave('MEDDIC guardado',sc.score+'','field');return;}}});
     el.querySelectorAll('[data-close-type]').forEach(b=>b.onclick=()=>{window._closeClientType=b.dataset.closeType;render();});
     el.querySelectorAll('[data-copy-smart]').forEach(b=>b.onclick=()=>{const s=CoachEngine.suggestCloseStrategy(window._closeClientType||'pyme');const sc=s.scripts[parseInt(b.dataset.copySmart,10)];if(sc&&navigator.clipboard)navigator.clipboard.writeText(sc.script).then(()=>notify('Copiado','','success'));});
     el.querySelectorAll('[data-obj-idx]').forEach(card=>card.onclick=()=>{
@@ -3445,7 +3478,7 @@ function renderProspeccion(el){
     ],d=>{
       if(!d.name)return notify('Nombre requerido','','warning');
       DB.insert('field-zones',{name:d.name,city:d.city||'',lat:parseFloat(d.lat)||GPSEngine.userPos.lat,lng:parseFloat(d.lng)||GPSEngine.userPos.lng,radiusKm:parseFloat(d.radiusKm)||5});
-      notify('Zona creada',d.name,'field');modal.close();renderProspeccion(el);
+      confirmSave('Zona creada',d.name,'field');modal.close();renderProspeccion(el);
     });
   });
 }
@@ -4477,7 +4510,7 @@ function renderConfiguracion(el){
     const data = readForm(e.target);
     if(!data.name){ notify('Nombre de empresa requerido','','warning'); return; }
     DB.write('company-settings', data);
-    notify('Empresa guardada', data.name, 'field');
+    confirmSave('Empresa guardada', data.name, 'field');
   });
 
   $('#formExecutive')?.addEventListener('submit', e => {
@@ -4493,7 +4526,7 @@ function renderConfiguracion(el){
       const nameEl = document.getElementById('userName') || document.querySelector('.user-name');
       if(nameEl) nameEl.textContent = data.name;
     }
-    notify('Ejecutivo guardado', data.name, 'field');
+    confirmSave('Ejecutivo guardado', data.name, 'field');
     renderConfiguracion(el);
   });
 
@@ -4727,9 +4760,6 @@ const users = Array.isArray(rawUsers) ? rawUsers : [];
 let admin = users.find(u => (u.email || '').toLowerCase() === 'admin@crm.local');
 if (!admin) {
   users.push({id:'user-1',email:'admin@crm.local',password:'admin123',name:'Carlos Vendedor',role:'vendedor'});
-  DB.write('users', users);
-} else if (admin.password !== 'admin123') {
-  admin.password = 'admin123';
   DB.write('users', users);
 }
 
